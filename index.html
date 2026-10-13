@@ -686,7 +686,10 @@
 
 <div class="action-bar">
   <button class="btn-complete" onclick="markComplete()">Mark Today Complete 💪</button>
-  <button class="btn-undo" onclick="undoLast()" title="Undo">↩</button>
+  <button class="btn-undo" onclick="undoLast()" title="Undo last">↩</button>
+</div>
+<div style="padding:0 16px 8px;text-align:center;">
+  <button onclick="resetState()" style="background:none;border:none;color:var(--muted);font-size:11px;cursor:pointer;letter-spacing:1px;text-transform:uppercase;text-decoration:underline;">Reset All Progress</button>
 </div>
 
 <!-- CALORIE LOG CARD -->
@@ -997,7 +1000,12 @@ function getStreak() {
 }
 
 function getTodayDayNum() {
-  return state.completedDays.length + 1;
+  // "Today" = the next workout day not yet completed
+  // Find lowest day number from 1-60 not in completedDays
+  for (let d = 1; d <= 60; d++) {
+    if (!state.completedDays.includes(d)) return d;
+  }
+  return 61; // all done
 }
 
 function isToday(weekDay) {
@@ -1111,6 +1119,16 @@ function renderDays() {
           </div>`;
       }
 
+      // Per-day mark-done button inside the expanded card
+      const totalDay = (state.week - 1) * 7 + dayNum;
+      const isDoneDay = state.completedDays.includes(totalDay);
+      exerciseHTML += `
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+          <button onclick="event.stopPropagation();markDayComplete(${dayNum})" style="width:100%;padding:14px;border-radius:12px;border:none;font-size:14px;font-weight:700;letter-spacing:1px;cursor:pointer;text-transform:uppercase;background:${isDoneDay ? 'rgba(0,230,118,0.15)' : 'linear-gradient(135deg,var(--accent),#0099cc)'};color:${isDoneDay ? 'var(--green)' : 'var(--bg)'};transition:opacity 0.2s;">
+            ${isDoneDay ? '✓ Mark as Not Done' : '💪 Mark This Day Complete'}
+          </button>
+        </div>`;
+
       bodyHTML = `<div class="exercise-list" id="exlist-${dayNum}">${exerciseHTML}</div>`;
     } else if (isRest && dayData.note) {
       bodyHTML = `<div style="padding:12px 16px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);">${dayData.note}</div>`;
@@ -1144,16 +1162,17 @@ function toggleExercise(key, el) {
 // ─── ACTIONS ─────────────────────────────────────────────────────────────────
 function markComplete() {
   const todayNum = getTodayDayNum();
-  if (state.completedDays.includes(todayNum)) {
-    alert('Today is already marked complete! 💪');
-    return;
-  }
   if (todayNum > 60) {
     alert('🏆 Program complete! You did it, Marcello!');
     return;
   }
+  if (state.completedDays.includes(todayNum)) {
+    alert('Today is already marked complete! 💪');
+    return;
+  }
 
   state.completedDays.push(todayNum);
+  state.completedDays.sort((a,b) => a-b);
 
   // Log history
   const dayOfWeek = ((todayNum - 1) % 7);
@@ -1168,10 +1187,9 @@ function markComplete() {
   const streak = getStreak();
   if (streak > state.bestStreak) state.bestStreak = streak;
 
-  // Advance week if day 7 done
-  if (todayNum % 7 === 0) {
-    state.week = Math.floor(todayNum / 7) + 1;
-  }
+  // Auto-advance to week of next undone day
+  const nextDay = getTodayDayNum();
+  state.week = Math.ceil(nextDay / 7) || 1;
 
   save();
   renderStats();
@@ -1184,11 +1202,51 @@ function markComplete() {
   }
 }
 
+function markDayComplete(dayNum) {
+  // Mark a specific day in the currently viewed week
+  const totalDay = (state.week - 1) * 7 + dayNum;
+  if (totalDay > 60) return;
+  if (state.completedDays.includes(totalDay)) {
+    // Toggle off (unmark)
+    state.completedDays = state.completedDays.filter(d => d !== totalDay);
+    state.history = state.history.filter(h => h.day !== totalDay);
+  } else {
+    state.completedDays.push(totalDay);
+    state.completedDays.sort((a,b) => a-b);
+    const dayOfWeek = (dayNum - 1) % 7;
+    const workoutName = PHASE1_SCHEDULE[dayOfWeek].focus;
+    state.history.unshift({
+      day: totalDay,
+      date: new Date().toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}),
+      workout: workoutName
+    });
+    const streak = getStreak();
+    if (streak > state.bestStreak) state.bestStreak = streak;
+  }
+  save();
+  renderStats();
+  renderDays();
+  renderHistory();
+}
+
 function undoLast() {
   if (!state.completedDays.length) return;
+  const lastDay = state.completedDays[state.completedDays.length - 1];
   state.completedDays.pop();
-  state.history.shift();
-  if (state.week > 1 && (getTodayDayNum() - 1) % 7 === 0) state.week--;
+  state.history = state.history.filter(h => h.day !== lastDay);
+  save();
+  renderStats();
+  renderDays();
+  renderHistory();
+}
+
+function resetState() {
+  if (!confirm('Reset ALL progress? This clears completed days, history, and exercise checks. Weight and calorie log will be kept.')) return;
+  state.completedDays = [];
+  state.history = [];
+  state.week = 1;
+  state.bestStreak = 0;
+  state.checkedExercises = {};
   save();
   renderStats();
   renderDays();
